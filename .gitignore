@@ -1,0 +1,10 @@
+# Compiled App
+*.app/
+FloatMe.app/
+
+# Generated icon files
+*.icns
+*.iconset/
+
+# Log files
+*.log
