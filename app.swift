@@ -9,18 +9,67 @@ struct FloatingCameraApp: App {
         MenuBarExtra("FloatMe", systemImage: "macwindow.badge.plus") {
             AppMenu()
         }
+        Window("FloatMe Preferences", id: "settings") { 
+            SettingsView() 
+        }
+        .windowResizability(.contentSize)
     }
 }
 
 struct AppMenu: View {
-    @AppStorage("blurEdges") var blurEdges: Bool = false
-    
+    @Environment(\.openWindow) private var openWindow
+
     var body: some View {
-        Toggle("Gaussian Blur Edges", isOn: $blurEdges)
+        Button("Preferences...") {
+            openWindow(id: "settings")
+            NSApp.activate(ignoringOtherApps: true)
+        }
         Divider()
         Button("Quit FloatMe") {
             NSApplication.shared.terminate(nil)
         }
+    }
+}
+
+struct SettingsView: View {
+    @AppStorage("blurEdges") var blurEdges: Bool = false
+    @AppStorage("blurIntensity") var blurIntensity: Double = 15.0
+    @AppStorage("circleSize") var circleSize: Double = 200.0
+    @AppStorage("mirrorCamera") var mirrorCamera: Bool = false
+    @AppStorage("cameraOpacity") var cameraOpacity: Double = 1.0
+    @AppStorage("borderThickness") var borderThickness: Double = 2.0
+
+    var body: some View {
+        Form {
+            Section(header: Text("Appearance").font(.headline)) {
+                Slider(value: $circleSize, in: 100...800, step: 10) {
+                    Text("Circle Size")
+                }
+                Slider(value: $cameraOpacity, in: 0.1...1.0, step: 0.05) {
+                    Text("Opacity")
+                }
+            }
+            Divider()
+            Section(header: Text("Video Feed").font(.headline)) {
+                Toggle("Mirror Camera", isOn: $mirrorCamera)
+                Toggle("Gaussian Blur Edges", isOn: $blurEdges)
+                if blurEdges {
+                    Slider(value: $blurIntensity, in: 1...100, step: 1) {
+                        Text("Feather Radius")
+                    }
+                }
+            }
+            Divider()
+            Section(header: Text("Styling").font(.headline)) {
+                if !blurEdges {
+                    Slider(value: $borderThickness, in: 0...10, step: 0.5) {
+                        Text("Border Stroke")
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 350, height: 400)
     }
 }
 
@@ -44,7 +93,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         
         // Setup Window
-        let windowSize: CGFloat = 200
+        let initialSize = UserDefaults.standard.double(forKey: "circleSize")
+        let windowSize: CGFloat = initialSize > 0 ? CGFloat(initialSize) : 200.0
         let padding: CGFloat = 20
         
         window = NSWindow(
@@ -82,14 +132,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 struct CameraPreviewView: View {
     var captureSession: AVCaptureSession
     @AppStorage("blurEdges") var blurEdges: Bool = false
+    @AppStorage("blurIntensity") var blurIntensity: Double = 15.0
+    @AppStorage("circleSize") var circleSize: Double = 200.0
+    @AppStorage("cameraOpacity") var cameraOpacity: Double = 1.0
+    @AppStorage("borderThickness") var borderThickness: Double = 2.0
     
     var body: some View {
         CameraPreview(captureSession: captureSession)
-            .frame(width: 200, height: 200)
+            .frame(width: circleSize, height: circleSize)
+            .opacity(cameraOpacity)
+            .clipShape(Circle())
             .mask(
                 Group {
                     if blurEdges {
-                        RadialGradient(gradient: Gradient(colors: [.black, .black, .clear]), center: .center, startRadius: 75, endRadius: 100)
+                        RadialGradient(gradient: Gradient(colors: [.black, .black, .clear]), center: .center, startRadius: (circleSize / 2) - blurIntensity, endRadius: circleSize / 2)
                     } else {
                         Circle()
                     }
@@ -98,7 +154,7 @@ struct CameraPreviewView: View {
             .overlay(
                 Group {
                     if !blurEdges {
-                        Circle().stroke(Color.gray.opacity(0.3), lineWidth: 2)
+                        Circle().stroke(Color.gray.opacity(0.3), lineWidth: borderThickness)
                     }
                 }
             )
@@ -106,6 +162,18 @@ struct CameraPreviewView: View {
             .contextMenu {
                 Button("Quit FloatMe") {
                     NSApplication.shared.terminate(nil)
+                }
+            }
+            .onChange(of: circleSize) { newSize in
+                if let window = NSApplication.shared.windows.first(where: { $0.styleMask.contains(.borderless) }) {
+                    var frame = window.frame
+                    let widthDiff = newSize - frame.width
+                    let heightDiff = newSize - frame.height
+                    frame.origin.x -= widthDiff / 2
+                    frame.origin.y -= heightDiff / 2
+                    frame.size.width = newSize
+                    frame.size.height = newSize
+                    window.setFrame(frame, display: true, animate: false)
                 }
             }
     }
@@ -120,14 +188,13 @@ class VideoPreviewView: NSView {
         let layer = AVCaptureVideoPreviewLayer()
         layer.videoGravity = .resizeAspectFill
         layer.backgroundColor = NSColor.black.cgColor
-        layer.cornerRadius = 100
-        layer.masksToBounds = true
         return layer
     }
 }
 
 struct CameraPreview: NSViewRepresentable {
     var captureSession: AVCaptureSession
+    @AppStorage("mirrorCamera") var mirrorCamera: Bool = false
     
     func makeNSView(context: Context) -> VideoPreviewView {
         let view = VideoPreviewView()
@@ -138,5 +205,10 @@ struct CameraPreview: NSViewRepresentable {
     
     func updateNSView(_ nsView: VideoPreviewView, context: Context) {
         nsView.previewLayer.session = captureSession
+        
+        if let connection = nsView.previewLayer.connection, connection.isVideoMirroringSupported {
+            connection.automaticallyAdjustsVideoMirroring = false
+            connection.isVideoMirrored = mirrorCamera
+        }
     }
 }
