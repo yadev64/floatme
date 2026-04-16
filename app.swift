@@ -38,38 +38,85 @@ struct SettingsView: View {
     @AppStorage("mirrorCamera") var mirrorCamera: Bool = false
     @AppStorage("cameraOpacity") var cameraOpacity: Double = 1.0
     @AppStorage("borderThickness") var borderThickness: Double = 2.0
+    
+    @AppStorage("videoZoom") var videoZoom: Double = 1.0
+    @AppStorage("grayScale") var grayScale: Bool = false
+    @AppStorage("ghostMode") var ghostMode: Bool = false
 
     var body: some View {
-        Form {
-            Section(header: Text("Appearance").font(.headline)) {
-                Slider(value: $circleSize, in: 100...800, step: 10) {
-                    Text("Circle Size")
+        TabView {
+            VStack(alignment: .leading, spacing: 20) {
+                settingRow(icon: "circle.circle", title: "Circle Diameter", value: String(format: "%.0f px", circleSize)) {
+                    Slider(value: $circleSize, in: 100...800, step: 10)
                 }
-                Slider(value: $cameraOpacity, in: 0.1...1.0, step: 0.05) {
-                    Text("Opacity")
+                settingRow(icon: "eye.slash", title: "Camera Opacity", value: String(format: "%.0f%%", cameraOpacity * 100)) {
+                    Slider(value: $cameraOpacity, in: 0.1...1.0, step: 0.05)
                 }
-            }
-            Divider()
-            Section(header: Text("Video Feed").font(.headline)) {
-                Toggle("Mirror Camera", isOn: $mirrorCamera)
-                Toggle("Gaussian Blur Edges", isOn: $blurEdges)
-                if blurEdges {
-                    Slider(value: $blurIntensity, in: 1...100, step: 1) {
-                        Text("Feather Radius")
-                    }
-                }
-            }
-            Divider()
-            Section(header: Text("Styling").font(.headline)) {
                 if !blurEdges {
-                    Slider(value: $borderThickness, in: 0...10, step: 0.5) {
-                        Text("Border Stroke")
+                    settingRow(icon: "lineweight", title: "Border Stroke", value: String(format: "%.1f px", borderThickness)) {
+                        Slider(value: $borderThickness, in: 0...10, step: 0.5)
                     }
                 }
+                Spacer()
             }
+            .padding(25)
+            .tabItem { Label("Appearance", systemImage: "paintbrush") }
+            
+            VStack(alignment: .leading, spacing: 18) {
+                Toggle(isOn: $mirrorCamera) {
+                    Label("Mirror Camera Feed", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right")
+                }.toggleStyle(.switch)
+                
+                Toggle(isOn: $grayScale) {
+                    Label("Grayscale Filter (Studio Mono)", systemImage: "camera.filters")
+                }.toggleStyle(.switch)
+                
+                settingRow(icon: "plus.magnifyingglass", title: "Magnification Zoom", value: String(format: "%.1fx", videoZoom)) {
+                    Slider(value: $videoZoom, in: 1.0...3.0, step: 0.1)
+                }
+                
+                Divider()
+                Toggle(isOn: $blurEdges) {
+                    Label("Gaussian Blur Masking", systemImage: "drop")
+                }.toggleStyle(.switch)
+                
+                if blurEdges {
+                    settingRow(icon: "scribble", title: "Feather Intensity", value: String(format: "%.0f px", blurIntensity)) {
+                        Slider(value: $blurIntensity, in: 1...100, step: 1)
+                    }
+                }
+                Spacer()
+            }
+            .padding(25)
+            .tabItem { Label("Video", systemImage: "video") }
+            
+            VStack(alignment: .leading, spacing: 20) {
+                Toggle(isOn: $ghostMode) {
+                    Label("Ghost Mode (Click-Through)", systemImage: "ghost")
+                }.toggleStyle(.switch)
+                
+                Text("When Ghost Mode is enabled, the camera circle becomes transparent to your mouse. Clicks will pass right through to your desktop. You must disable this preference to drag the window again!")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+            }
+            .padding(25)
+            .tabItem { Label("Behavior", systemImage: "gearshape") }
         }
-        .padding(20)
-        .frame(width: 350, height: 400)
+        .frame(width: 480, height: 380)
+    }
+    
+    func settingRow<Content: View>(icon: String, title: String, value: String, @ViewBuilder content: @escaping () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Image(systemName: icon).foregroundColor(.blue).frame(width: 20)
+                Text(title).fontWeight(.medium)
+                Spacer()
+                Text(value).foregroundColor(.secondary).font(.callout)
+            }
+            content()
+        }
     }
 }
 
@@ -108,7 +155,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         window.backgroundColor = .clear
         window.level = .screenSaver
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
-        window.isMovableByWindowBackground = true
+        let isGhost = UserDefaults.standard.bool(forKey: "ghostMode")
+        window.ignoresMouseEvents = isGhost
+        window.isMovableByWindowBackground = !isGhost
         
         let hostingView = NSHostingView(rootView: CameraPreviewView(captureSession: captureSession))
         window.contentView = hostingView
@@ -137,8 +186,14 @@ struct CameraPreviewView: View {
     @AppStorage("cameraOpacity") var cameraOpacity: Double = 1.0
     @AppStorage("borderThickness") var borderThickness: Double = 2.0
     
+    @AppStorage("videoZoom") var videoZoom: Double = 1.0
+    @AppStorage("grayScale") var grayScale: Bool = false
+    @AppStorage("ghostMode") var ghostMode: Bool = false
+    
     var body: some View {
         CameraPreview(captureSession: captureSession)
+            .scaleEffect(videoZoom)
+            .grayscale(grayScale ? 1.0 : 0.0)
             .frame(width: circleSize, height: circleSize)
             .opacity(cameraOpacity)
             .clipShape(Circle())
@@ -174,6 +229,18 @@ struct CameraPreviewView: View {
                     frame.size.width = newSize
                     frame.size.height = newSize
                     window.setFrame(frame, display: true, animate: false)
+                }
+            }
+            .onChange(of: ghostMode) { ghost in
+                if let window = NSApplication.shared.windows.first(where: { $0.styleMask.contains(.borderless) }) {
+                    window.ignoresMouseEvents = ghost
+                    window.isMovableByWindowBackground = !ghost
+                }
+            }
+            .onAppear {
+                if let window = NSApplication.shared.windows.first(where: { $0.styleMask.contains(.borderless) }) {
+                    window.ignoresMouseEvents = ghostMode
+                    window.isMovableByWindowBackground = !ghostMode
                 }
             }
     }
